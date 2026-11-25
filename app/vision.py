@@ -301,7 +301,7 @@ def aplicar_offline():
                 i["detalle"] = i["detalle"].split(" En Meta ")[0] + texto
     seen, uniq = set(), []
     for i in report["issues"]:
-        k = (i["control"], i["ad_id"], i.get("campaign_id"), i["detalle"])
+        k = (i["control"], i["ad_id"], i.get("campaign_id"), i["sigla"], i["detalle"])
         if k not in seen:
             seen.add(k)
             uniq.append(i)

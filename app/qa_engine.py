@@ -306,7 +306,12 @@ CREATIVE_FIELDS = ("id,body,title,object_type,thumbnail_url,image_url,image_hash
 
 
 def ad_sigla(name, campaign, programs):
+    compuestas = sorted((s for s in programs if "-" in s), key=len, reverse=True)
     for txt in (name, campaign):
+        # siglas compuestas (DSPS-MIEG, IIN-DEIN): el corte por guiones las partiría
+        for s in compuestas:
+            if re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", (txt or "").upper()):
+                return s
         for tok in re.split(r"[\s\-–|_]+", (txt or "").upper()):
             if tok.strip() in programs:
                 return tok.strip()
