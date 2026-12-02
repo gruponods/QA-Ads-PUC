@@ -11,7 +11,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -129,7 +129,32 @@ class Meta:
         return out
 
 
-SHEET_TABS = {"Estructura 2027": "1013302865", "Creatividad 2027": "781640815"}
+SHEET_TABS = {"Estructura 2027": "1013302865", "Creatividad 2027": "781640815",
+              "Precios y Descuentos 2027": "115416099"}
+MESES_LISTA = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def load_prices(today):
+    """Pestaña «Precios y Descuentos 2027»: un bloque por mes («diciembre/2026»: % dto, lista CLP, con dto
+    CLP, lista USD, con dto USD). Devuelve ({sigla: precios del mes en curso}, "diciembre/2026")."""
+    rows = read_sheet("Precios y Descuentos 2027", 0)
+    url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={SHEET_TABS['Precios y Descuentos 2027']}"
+    with urllib.request.urlopen(url, timeout=60) as r:
+        todo = list(csv.reader(io.StringIO(r.read().decode("utf-8"))))
+    meses = todo[todo.index(rows[0]) - 1]  # la fila de arriba del encabezado tiene los meses
+    mes = f"{MESES_LISTA[today.month - 1]}/{today.year}"
+    col = next((i for i, h in enumerate(meses) if h.strip().lower() == mes), None)
+    if col is None:
+        return {}, None
+    out = {}
+    for r in rows[1:]:
+        r = r + [""] * (col + 5 - len(r))
+        sig = r[0].strip().upper()
+        if sig and r[col].strip():
+            out[sig] = {"dto": parse_dto(r[col]), "precio_lista": r[col + 1].strip(), "precio_dcto": r[col + 2].strip(),
+                        "usd_lista": r[col + 3].strip(), "usd_dcto": r[col + 4].strip()}
+    return out, mes
 
 
 def read_sheet(tab, header_col, header_text="Sigla"):
@@ -209,10 +234,24 @@ def check_landing(url):
 # ---------------------------------------------------------------- planificación
 def load_plan():
     est, cre = read_sheet("Estructura 2027", 0), read_sheet("Creatividad 2027", 4)
-    m = re.search(r"(\d{1,2})\s*%", " ".join(cre[0]))
-    discount = m.group(1) if m else "35"
+    try:  # descuento y precios del mes en curso: mandan sobre los de Creatividad 2027
+        precios, precios_mes = load_prices(dt.date.today())
+    except Exception:
+        precios, precios_mes = {}, None
+    discount = None  # el general se calcula al final: el más común entre los programas en pauta
     programs = {}
+    # Estructura también se lee por encabezado: se agregaron columnas (Fecha inicio Meta/Google/LinkedIn)
+    ehead = [h.strip().lower() for h in est[0]]
+
+    def ecol(nombre, default):
+        for i, h in enumerate(ehead):
+            if h == nombre:
+                return i
+        return default
+
+    e_mod, e_land, e_cl, e_pe = ecol("modalidad", 7), ecol("landing", 8), ecol("chile", 9), ecol("perú", 10)
     for r in est[1:]:
+        r = r + [""] * (len(ehead) - len(r))
         sig = r[0].strip().upper()
         if not sig:
             continue
@@ -223,9 +262,9 @@ def load_plan():
         programs[sig] = {
             "sigla": sig, "programa": r[1].strip(), "estado_estructura": r[6].strip(),
             # "#N/A", "#REF!"… son errores de fórmula del sheet: equivalen a no tener landing
-            "modalidad": r[7].strip(), "inicio": inicio,
-            "landing": "" if r[8].strip().startswith("#") else r[8].strip(),
-            "paises": [c for c, ok in (("CL", r[9] == "TRUE"), ("PE", r[10] == "TRUE")) if ok],
+            "modalidad": r[e_mod].strip(), "inicio": inicio,
+            "landing": "" if r[e_land].strip().startswith("#") else r[e_land].strip(),
+            "paises": [c for c, ok in (("CL", r[e_cl] == "TRUE"), ("PE", r[e_pe] == "TRUE")) if ok],
             "creatividad": None,
         }
     # Las columnas se buscan por su encabezado: en el sheet agregan o borran columnas
@@ -244,6 +283,10 @@ def load_plan():
     c_camp, c_link = col("&utm_campaign=", "utm_campaign", "campaign"), col("link final")
     c_lista, c_usd = col("precio lista"), col("precio dólares", "precio dolares")
     c_obs, c_piezas = col("observaciones"), col("piezas")
+    try:
+        c_dto = col("dto vigente")  # descuento de cada programa: "0,35", "0,25", "0"
+    except RuntimeError:
+        c_dto = None
     for r in cre[1:]:
         r = r + [""] * (len(head) - len(r))  # el CSV recorta celdas vacías al final
         sig = r[4].strip().upper()
@@ -255,10 +298,16 @@ def load_plan():
                "url_base": r[c_url].strip(), "ref": r[c_ref].split("=", 1)[-1].strip(),
                "utm_source": r[c_src].split("=", 1)[-1].strip(), "utm_medium": r[c_med].split("=", 1)[-1].strip(),
                "utm_campaign": r[c_camp].split("=", 1)[-1].strip(), "link_final": r[c_link].strip(),
-               "observaciones": r[c_obs].strip(), "piezas": r[c_piezas].strip()}
+               "observaciones": r[c_obs].strip(), "piezas": r[c_piezas].strip(),
+               "dto_vigente": parse_dto(r[c_dto]) if c_dto is not None else None}
         programs.setdefault(sig, {"sigla": sig, "programa": r[2].strip(), "estado_estructura": "",
                                   "modalidad": r[5].strip(), "inicio": None, "landing": "",
                                   "paises": [], "creatividad": None})
+        pm = precios.get(sig)
+        if pm:
+            row["dto_vigente"] = pm["dto"]
+            row.update({k: pm[k] for k in ("precio_lista", "precio_dcto", "usd_lista", "usd_dcto") if pm[k]})
+            row["precios_mes"] = precios_mes
         programs[sig]["creatividad"] = row
     for p in programs.values():
         c = p["creatividad"]
@@ -275,17 +324,34 @@ def load_plan():
         p["creatividad_ok"] = implementado
         # Regla para estar activo: Pauta Activa + Implementado o Aprobado PUC. Cualquier otra combinación, no.
         p["puede_activo"] = en_pauta and implementado
-        p["descuento"], p["precio_dcto_calc"] = program_discount(c, discount)
+        p["descuento"], p["precio_dcto_calc"] = program_discount(c, discount or "35")
+    if not discount:
+        dtos = Counter(p["descuento"] for p in programs.values()
+                       if p["estado_estructura"] == "Pauta Activa" and p["descuento"] not in (None, "0"))
+        discount = dtos.most_common(1)[0][0] if dtos else "35"
     return programs, discount
 
 
+def parse_dto(txt):
+    """'0,35' / '0.35' / '35%' / '0' → '35' / '35' / '35' / '0'; vacío → None."""
+    t = (txt or "").strip().replace("%", "").replace(",", ".")
+    if not t:
+        return None
+    try:
+        v = float(t)
+    except ValueError:
+        return None
+    return str(round(v * 100 if v <= 1 else v))
+
+
 def program_discount(c, default):
-    """Descuento propio del programa: lo que diga Observaciones PUC ("…25% de descuento"), o el que
-    surge de los precios de Creatividad 2027; si no, el general. Devuelve (descuento, precio con dcto)."""
+    """Descuento del programa: la columna «Dto Vigente» de Creatividad 2027 (manda); si no está, lo que
+    diga Observaciones PUC ("…25% de descuento"), o el que surge de los precios; si no, el general.
+    Devuelve (descuento, precio con dcto). Descuento "0" = el programa no tiene descuento vigente."""
     if not c:
         return default, ""
-    d = None
-    m = re.findall(r"(\d{1,2})\s*%\s*de\s+descuento", c.get("observaciones") or "", re.I)
+    d = c.get("dto_vigente")
+    m = None if d is not None else re.findall(r"(\d{1,2})\s*%\s*de\s+descuento", c.get("observaciones") or "", re.I)
     if m:
         d = m[-1]
     lista, dcto = digits(c.get("precio_lista")), digits(c.get("precio_dcto"))
@@ -375,13 +441,17 @@ def build_variants(cr):
         rules = afs.get("asset_customization_rules") or []
         if rules:
             for rule in sorted(rules, key=lambda r: r.get("priority", 99)):
-                def pick(key):
+                def pick(key, items=()):
                     lab = rule.get(key) or {}
-                    return by_label.get(lab.get("id"), (None, {}))[1]
+                    if lab:
+                        return by_label.get(lab.get("id"), (None, {}))[1]
+                    # la regla solo separa la imagen: el copy, el título y el link son los mismos para todas
+                    return items[0] if items else {}
                 img, vid = pick("image_label"), pick("video_label")
-                out.append({"ubicacion": placement_of(rule), "copy": pick("body_label").get("text", ""),
-                            "titulo": pick("title_label").get("text", ""),
-                            "url": pick("link_url_label").get("website_url"),
+                out.append({"ubicacion": placement_of(rule),
+                            "copy": pick("body_label", afs.get("bodies") or []).get("text", ""),
+                            "titulo": pick("title_label", afs.get("titles") or []).get("text", ""),
+                            "url": pick("link_url_label", afs.get("link_urls") or []).get("website_url"),
                             "image_hash": img.get("hash"), "video_id": vid.get("video_id"),
                             "thumb": vid.get("thumbnail_url")})
         else:
@@ -704,10 +774,22 @@ def run(progress=lambda msg: None, use_api=True):
                     continue  # Audience Network está deshabilitado en la cuenta: no se publica
                 body = v["copy"] or ""
                 where = f" ({v['ubicacion']})" if len(variants) > 1 else ""
-                dto = p.get("descuento") or discount  # cada programa puede tener su propio descuento
-                if f"{dto}%" not in body.replace(" %", "%"):
+                dto = p.get("descuento") or discount  # cada programa tiene su propio descuento (Dto Vigente)
+                plano = body.replace(" %", "%")
+                en_copy = set(re.findall(r"(\d{1,2})%\s*(?:de\s+)?(?:dto|descuento)", plano, re.I)) | set(
+                    re.findall(r"(?:dto|descuento)\D{0,20}?(\d{1,2})%", plano, re.I))
+                if dto == "0":
+                    if en_copy:
+                        ck["descuento"] = "error"
+                        issue("Descuento", "error", a, sig, f"El copy{where} menciona {', '.join(sorted(en_copy))}% de "
+                                                            f"descuento y el programa no tiene descuento vigente")
+                elif f"{dto}%" not in plano:
                     ck["descuento"] = "error"
                     issue("Descuento", "error", a, sig, f"El copy{where} no menciona el {dto}% de descuento")
+                elif en_copy - {dto}:
+                    ck["descuento"] = "error"
+                    issue("Descuento", "error", a, sig, f"El copy{where} también menciona "
+                                                        f"{', '.join(sorted(en_copy - {dto}))}% (el vigente es {dto}%)")
                 dl = promo_deadline(body, today)
                 if dl and dl < today:
                     ck["descuento"] = "error"

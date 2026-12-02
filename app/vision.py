@@ -171,8 +171,10 @@ def _evaluate(ad, v, res, p, discount, issue, es_video):
     if vistos and esperados and vistos - esperados:
         state = peor(state)
         issue("Pieza", grave, ref, ad["sigla"],
-              f"Precio en {fuente}{where}: {', '.join(res['precios'])}. En Creatividad 2027: "
-              f"{c.get('precio_lista')} lista / {dcto_txt or '—'} con {discount}%", "pieza")
+              f"Precio en {fuente}{where}: {', '.join(res['precios'])}. " +
+              (f"En Precios y Descuentos 2027 ({c['precios_mes']}): " if c.get("precios_mes") else "En Creatividad 2027: ") +
+              (f"{c.get('precio_lista')} sin descuento" if discount == "0" else
+               f"{c.get('precio_lista')} lista / {dcto_txt or '—'} con {discount}%"), "pieza")
     elif not vistos and esperados and not es_video:
         state = "warn" if state == "ok" else state
         issue("Pieza", "warn", ref, ad["sigla"], f"No se ve el precio en {fuente}{where}", "pieza")
@@ -180,7 +182,8 @@ def _evaluate(ad, v, res, p, discount, issue, es_video):
     if otros:
         state = peor(state)
         issue("Pieza", grave, ref, ad["sigla"],
-              f"{fuente.capitalize()}{where} muestra {', '.join(o + '%' for o in otros)} y el descuento vigente es {discount}%", "pieza")
+              f"{fuente.capitalize()}{where} muestra {', '.join(o + '%' for o in otros)} y "
+              + ("el programa no tiene descuento vigente" if discount == "0" else f"el descuento vigente es {discount}%"), "pieza")
     obs = res.get("observaciones", "").strip()
     if es_video:
         obs = sin_precio_fecha(obs)
