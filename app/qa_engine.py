@@ -769,6 +769,7 @@ def run(progress=lambda msg: None, use_api=True):
             # El copy puede variar respecto de Creatividad 2027 (variaciones de paid media):
             # no es error; la comparación queda visible en el detalle del anuncio.
             ck["url"] = ck["descuento"] = "ok"
+            pide_dto = bool(re.search(r"\d{1,2}\s*%", c.get("copy") or ""))  # el copy del plan menciona descuento
             for v in variants:
                 if v["ubicacion"] == "Audience Network":
                     continue  # Audience Network está deshabilitado en la cuenta: no se publica
@@ -784,8 +785,14 @@ def run(progress=lambda msg: None, use_api=True):
                         issue("Descuento", "error", a, sig, f"El copy{where} menciona {', '.join(sorted(en_copy))}% de "
                                                             f"descuento y el programa no tiene descuento vigente")
                 elif f"{dto}%" not in plano:
-                    ck["descuento"] = "error"
-                    issue("Descuento", "error", a, sig, f"El copy{where} no menciona el {dto}% de descuento")
+                    if en_copy:
+                        ck["descuento"] = "error"
+                        issue("Descuento", "error", a, sig, f"El copy{where} menciona {', '.join(sorted(en_copy))}% "
+                                                            f"de descuento y el vigente es {dto}%")
+                    elif pide_dto:
+                        ck["descuento"] = "error"
+                        issue("Descuento", "error", a, sig, f"El copy{where} no menciona el {dto}% de descuento")
+                    # si el copy de Creatividad 2027 tampoco habla de descuento (p. ej. cursos), no se exige
                 elif en_copy - {dto}:
                     ck["descuento"] = "error"
                     issue("Descuento", "error", a, sig, f"El copy{where} también menciona "

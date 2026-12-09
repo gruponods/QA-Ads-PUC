@@ -363,7 +363,7 @@ function pageMetodologia() {
     { key: 'Descuento', compara: ['meta'],
       ok: [`El texto principal de cada ubicación menciona el descuento del mes del programa (general <b>${d}</b>; cada programa puede tener el suyo)`, 'Descuento y precios salen de la pestaña <b>Precios y Descuentos 2027</b>, bloque del mes en curso (si falta, la columna Dto Vigente de Creatividad 2027)', 'El plazo prometido (p. ej. "hasta el 30 de noviembre") todavía no venció'],
       error: ['El copy no menciona el descuento del mes del programa', 'El copy menciona otro porcentaje (p. ej. el del mes anterior)', 'El copy promete un plazo que ya pasó'],
-      skip: ['Copy distinto al de Creatividad 2027: son variaciones de paid media'] },
+      skip: ['Copy distinto al de Creatividad 2027: son variaciones de paid media', 'Si el copy de Creatividad 2027 no menciona descuento (p. ej. cursos), no se exige en Meta'] },
     { key: 'URL', compara: ['cre', 'meta', 'web'],
       ok: ['Landing igual a la URL de Creatividad 2027', '<b>ref</b>, <b>utm_source</b>, <b>utm_medium</b> y <b>utm_campaign</b> iguales al sheet',
         '<b>utm_term</b> según el formato: img o video', 'La landing responde'],
