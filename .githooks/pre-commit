@@ -1,0 +1,10 @@
+#!/bin/sh
+# Activar una vez por PC: git config core.hooksPath .githooks
+# En Windows "python3" puede ser un atajo vacío de la Microsoft Store: se prueba que ande.
+for PY in python3 python py; do
+  if "$PY" -c "" >/dev/null 2>&1; then
+    exec "$PY" scripts/control_claves.py --staged
+  fi
+done
+echo "No encontré Python: no pude revisar si hay claves en este commit."
+exit 1
