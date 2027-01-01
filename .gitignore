@@ -8,3 +8,4 @@ __pycache__/
 node_modules/
 design-system/exports/
 design-system/uploads/
+.claude/settings.local.json
