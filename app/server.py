@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import freno
 import qa_engine
 
 APP = Path(__file__).resolve().parent
@@ -38,6 +39,7 @@ PASSWORD = os.environ.get("APP_PASSWORD", "")
 
 state = {"running": False, "step": "", "error": None}
 lock = threading.Lock()
+FRENO = freno.Freno()
 
 
 def refresh(use_vision=True):
@@ -73,13 +75,27 @@ class Handler(BaseHTTPRequestHandler):
             return True
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Basic "):
+            ip = freno.conexion(self)
+            if FRENO.espera(ip):
+                return self._frenado(ip)
             try:
                 pwd = base64.b64decode(auth[6:]).decode("utf-8").split(":", 1)[1]
-                if hmac.compare_digest(pwd, PASSWORD):
-                    return True
+                ok = hmac.compare_digest(pwd.encode("utf-8"), PASSWORD.encode("utf-8"))
             except Exception:
-                pass
+                ok = False
+            # Otra vez: pudo llegar al tope con pedidos a la par, y la respuesta
+            # no tiene que decir si la contraseña era la correcta.
+            if FRENO.espera(ip):
+                return self._frenado(ip)
+            if ok:
+                return True
+            FRENO.fallo(ip, auth)
         self._send(401, '{"error":"no autorizado"}', headers=[("WWW-Authenticate", 'Basic realm="QA Meta Ads"')])
+        return False
+
+    def _frenado(self, ip):
+        self._send(429, '{"error":"demasiados intentos, probá de nuevo en unos minutos"}',
+                   headers=[("Retry-After", str(FRENO.espera(ip) or 1))])
         return False
 
     def _file(self, base, rel):
